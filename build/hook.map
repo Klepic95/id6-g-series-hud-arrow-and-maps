@@ -1,0 +1,3 @@
+{ global: AirPlayCopyServerInfo; AirPlayReceiverSessionSetup; AirPlayReceiverSessionTearDown;
+          AirPlayReceiverSessionPlatformControl; _Z21_handleServerOpenPortPvii; _Z22_handleServerClosePortPvii;
+  local: *; };

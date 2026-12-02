@@ -1,0 +1,18 @@
+// Minimal std::string: only so NBT-AAD's supervisor.hpp (declarations only) compiles. The supervisor itself is not
+// built; our shell script does its job on the car.
+#pragma once
+#include "qnx65.h"
+namespace std {
+class string {
+  char *p_;
+  void set(const char *s) { size_t n = strlen(s); p_ = (char *)malloc(n + 1); memcpy(p_, s, n + 1); }
+public:
+  string(const char *s = "") { set(s ? s : ""); }
+  string(const string &o) { set(o.p_); }
+  ~string() { free(p_); }
+  string &operator=(const string &o) { if (this != &o) { free(p_); set(o.p_); } return *this; }
+  const char *c_str() const { return p_; }
+  size_t size() const { return strlen(p_); }
+  bool empty() const { return !*p_; }
+};
+}

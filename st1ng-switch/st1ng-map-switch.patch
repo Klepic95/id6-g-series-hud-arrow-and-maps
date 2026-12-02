@@ -1,0 +1,245 @@
+diff -ru /mnt/d/Car/nbtevo-carplay-advanced-main/src/cpm.cpp build/st1ng-rebuild/src/cpm.cpp
+--- /mnt/d/Car/nbtevo-carplay-advanced-main/src/cpm.cpp	2026-11-18 05:04:52.000000000 +0100
++++ build/st1ng-rebuild/src/cpm.cpp	2026-12-01 17:32:58.906957000 +0100
+@@ -203,6 +203,8 @@
+   OPT_FILL,
+   OPT_BLINK,
+   OPT_HUDDBG,
++  OPT_MAP,  // MapProject: the CarPlay map in the cluster / HUD instead of the arrows (rgkombi.cpp + the map service read it)
++  OPT_TURNS, // MapProject: the iPhone's cluster page with the turn card (next turn, distance, street) instead of the map only
+   OPT_N
+ };
+ Option g_options[OPT_N] = {
+@@ -216,8 +218,11 @@
+   { "hud_fill", 84, 85, "Fill toward the turn", false },
+   { "hud_blink", 88, 89, "Blink near the turn", false },
+   { "hud_debug", 108, 109, "HUD debug log", false },  // hud.h checks the file every 5 s: in the HMI and in mm-ipod (HUD-only)
++  { "cluster_map", 112, 113, "Map in cluster instead of arrows", false },
++  { "cluster_turns", 122, 123, "Map with turns and street names", false },  // read by the hook in Connectivity (cpmap.conf turns_switch)
+ };
+ const unsigned kActRestart = 9;
++const unsigned kActZoomIn = 116, kActZoomOut = 117;  // MapProject: cluster map zoom (buttons, no model)
+ bool g_media, g_padTilts;  // test switches media_gestures, touchpad_tilts
+ 
+ // "Touchpad sensitivity": radio buttons for the touchpad's size in Connectivity's carplay.ini (touchpad_mm, iniwide.h kConnPad); the
+@@ -1508,7 +1513,7 @@
+ const bool kHudOnly = false;
+ #endif
+ inline bool inHudMenu(int i) {
+-  return i == OPT_HUD || i == OPT_FILL || i == OPT_BLINK || i == OPT_HUDDBG;
++  return i == OPT_HUD || i == OPT_FILL || i == OPT_BLINK || i == OPT_HUDDBG || i == OPT_MAP || i == OPT_TURNS;
+ }
+ 
+ void applyAtStart() {
+@@ -1584,6 +1589,12 @@
+     logLine(b);
+     return true;
+   }
++  if (i == OPT_MAP || i == OPT_TURNS) {  // no restart: the arrow sender in mm-ipod / the hook in Connectivity check the file twice a second
++    char b[160];
++    snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (applies at once)", g_options[i].label, on ? "ON" : "OFF");
++    logLine(b);
++    return true;
++  }
+   if (i == OPT_HUDDBG) {  // no restart: the HUD (here, or in mm-ipod with the HUD-only menu) sees the file within 5 s
+     char b[200];
+     snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (HUDTerminal calls and answers go to %s)", g_options[i].label, on ? "ON" : "OFF",
+@@ -1720,6 +1731,12 @@
+ bool onHudDbg(void *, const bmw::Parcel &) {
+   return toggle(OPT_HUDDBG);
+ }
++bool onMap(void *, const bmw::Parcel &) {  // MapProject: "Map in cluster instead of arrows"
++  return toggle(OPT_MAP);
++}
++bool onTurns(void *, const bmw::Parcel &) {  // MapProject: "Map with turns and street names"
++  return toggle(OPT_TURNS);
++}
+ bool onBlink(void *, const bmw::Parcel &) {
+   return toggle(OPT_BLINK);
+ }
+@@ -1736,6 +1753,25 @@
+ // and restarts the HMI and the CarPlay drivers through the system starter (starterPackageCtrl), which does not start them again by
+ // itself. Without restart.sh the HMI is stopped directly.
+ const char *const kRestartSh = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/restart.sh";
++// MapProject: one zoom step of the CarPlay map in the cluster / HUD. The hook in Connectivity polls these files (20 times a
++// second), sends changeMapZoomLevel for the cluster display to the iPhone and removes the file. Only the cluster map zooms.
++bool zoomRequest(const char *path, const char *what) {
++  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
++  if (fd >= 0) {
++    write(fd, "1\n", 2);
++    close(fd);
++  }
++  char b[96];
++  snprintf(b, sizeof b, "CarPlayMenu: map zoom %s requested%s", what, fd >= 0 ? "" : " (could not write the request)");
++  logLine(b);
++  return true;
++}
++bool onZoomIn(void *, const bmw::Parcel &) {
++  return zoomRequest("/dev/shmem/cpmap-zoom-in", "in");
++}
++bool onZoomOut(void *, const bmw::Parcel &) {
++  return zoomRequest("/dev/shmem/cpmap-zoom-out", "out");
++}
+ bool onRestart(void *, const bmw::Parcel &) {
+   logLine("CarPlayMenu: Restart to apply -> restart.sh");
+   unlink(kBootPending);  // a reboot asked for, not a failed boot (bootloop guard)
+@@ -1760,7 +1796,7 @@
+ 
+ bool appOnInit(bmw::PluginApp *self) {
+   typedef bool (*Stub)(void *, const bmw::Parcel &);
+-  static const Stub stubs[OPT_N] = { onFullscreen, onKnob, onPad, onTap, onTwo, onZoom, onHud, onFill, onBlink, onHudDbg };
++  static const Stub stubs[OPT_N] = { onFullscreen, onKnob, onPad, onTap, onTwo, onZoom, onHud, onFill, onBlink, onHudDbg, onMap, onTurns };
+   static const Stub sens[3] = { onSensLow, onSensMid, onSensHigh };
+   for (int i = 0; i < OPT_N; i++) {
+     if (kHudOnly && !inHudMenu(i))
+@@ -1789,6 +1825,14 @@
+     r.stub = onRestart;
+     self->addHandler(kActRestart, r);
+   }
++  {  // MapProject: the zoom buttons (in both menus)
++    bmw::ActionDelegate z;
++    z.object = self;
++    z.stub = onZoomIn;
++    self->addHandler(kActZoomIn, z);
++    z.stub = onZoomOut;
++    self->addHandler(kActZoomOut, z);
++  }
+   bool ok = self->onInit();  // non-virtual call = the base implementation
+   for (int i = 0; i < OPT_N; i++)
+     if (!kHudOnly || inHudMenu(i))
+diff -ru /mnt/d/Car/nbtevo-carplay-advanced-main/src/rgkombi.cpp build/st1ng-rebuild/src/rgkombi.cpp
+--- /mnt/d/Car/nbtevo-carplay-advanced-main/src/rgkombi.cpp	2026-11-18 05:04:52.000000000 +0100
++++ build/st1ng-rebuild/src/rgkombi.cpp	2026-12-01 13:29:43.067001400 +0100
+@@ -286,6 +286,20 @@
+     marker = kMarker;
+   char enabled[160];
+   snprintf(enabled, sizeof enabled, "%s/hud_guidance", cfg ? cfg : kCfg);
++  // MapProject: "Map in cluster instead of arrows" (menu switch cluster_map). While CarPlay guides and the switch is on, the
++  // arrows step aside and ask the map service for the map (kMapRequest). If the map service reports it cannot show the map
++  // (kMapFailed), the arrows come back: the driver always has guidance.
++  char mapSwitch[160];
++  snprintf(mapSwitch, sizeof mapSwitch, "%s/cluster_map", cfg ? cfg : kCfg);
++  static const char *const kMapRequest = "/dev/shmem/carplaymap-request";
++  static const char *const kMapFailed = "/dev/shmem/carplaymap-failed";
++  // set by the CarPlay hook (libcpmap.so) only while the iPhone's cluster map is really available: no map -> arrows
++  static const char *const kMapWanted = "/dev/shmem/carplaymap-wanted";
++  // the map player (NBT-AAD's) waits while this exists: our arrow owns the KOMBI guidance until it is cleared
++  static const char *const kArrowShown = "/dev/shmem/nbt-aad-kombi-nav.shown";
++  rg_file_unlink(kArrowShown);
++  bool mapAsked = false;
++  rg_file_unlink(kMapRequest);
+   rg_log_line("kombi: CarPlay directions to the Ethernet KOMBI (SOME/IP 0xB006), from mm-ipod");
+   {  // test switch kombi_road_max: the street's length in characters, 8..60 (kombi.h shortRoad); read once per CarPlay session
+     char p[170], nb[16];
+@@ -340,6 +354,31 @@
+       rg_log_line("kombi: BMW route ended: CarPlay arrows back");
+       yielded = false;
+     }
++    {  // MapProject: map instead of arrows
++      bool wantMap = have && exists(mapSwitch) && exists(kMapWanted) && !exists(kMapFailed);
++      if (wantMap) {
++        if (g_out.shown) {  // clear our arrow first: the map player needs the KOMBI's guidance session
++          g_out.c.cancel(g_out.g);
++          g_out.reset();
++          g_out.c.closeFd();
++          rg_file_unlink(marker);
++        }
++        rg_file_unlink(kArrowShown);  // the player may take the KOMBI now
++        if (!mapAsked) {
++          rg_file_write(kMapRequest, mine);
++          rg_log_line("kombi: map mode: arrows step aside, map requested");
++          mapAsked = true;
++        }
++        continue;
++      }
++      if (mapAsked && !(!have && got && v.hold)) {  // route ended, switch off, or map failed: arrows back
++        rg_file_unlink(kMapRequest);
++        rg_log_line("kombi: map mode ended: arrows back");
++        mapAsked = false;
++      }
++      if (mapAsked)
++        continue;  // Loading / Locating between routes: keep the map
++    }
+     if (!have && got && v.hold && g_out.shown)
+       continue;  // Loading / Locating between routes: keep the last arrow
+     static kombi::Man m;
+@@ -351,13 +390,16 @@
+     g_out.tick(have, m, now);
+     if (g_out.shown && !was) {
+       rg_file_write(marker, mine);
++      rg_file_write(kArrowShown, mine);  // the map player waits while our arrow is shown
+       if (!watching) {
+         rg_watch_once();
+         watching = true;
+       }
+     }
+-    if (!g_out.shown && was && !g_out.clearFailed)
++    if (!g_out.shown && was && !g_out.clearFailed) {
+       rg_file_unlink(marker);
++      rg_file_unlink(kArrowShown);
++    }
+     if (g_out.failed) {
+       rg_log_line("kombi: output off for this session");
+       return 0;
+diff -ru /mnt/d/Car/nbtevo-carplay-advanced-main/src/texts.py build/st1ng-rebuild/src/texts.py
+--- /mnt/d/Car/nbtevo-carplay-advanced-main/src/texts.py	2026-11-18 05:04:52.000000000 +0100
++++ build/st1ng-rebuild/src/texts.py	2026-12-01 17:32:58.910720400 +0100
+@@ -17,6 +17,10 @@
+     23: 'Grey',
+     24: 'White',
+     25: 'HUD debug log',
++    26: 'Map in cluster instead of arrows',
++    27: 'Map zoom in',
++    28: 'Map zoom out',
++    29: 'Map with turns and street names',
+     9: 'iDrive control',
+     3: 'Enable knob tilts',
+     10: 'Touchpad',
+--- /mnt/d/Car/nbtevo-carplay-advanced-main/plugin/CarPlayMenu.xml	2026-11-18 05:04:52.000000000 +0100
++++ build/st1ng-rebuild/plugin/CarPlayMenu.xml	2026-12-01 17:32:58.909289800 +0100
+@@ -42,6 +42,10 @@
+       <raAction id="97"/>
+       <raAction id="98"/>
+       <raAction id="108"/>
++      <raAction id="112"/>
++      <raAction id="116"/>
++      <raAction id="117"/>
++      <raAction id="122"/>
+     </actions>
+     <models>
+       <textIdModel id="10" textId="1"><synonyms/></textIdModel>
+@@ -83,6 +87,12 @@
+       <raBoolModel id="101"/>
+       <raBoolModel id="109"/>
+       <textIdModel id="110" textId="25"><synonyms/></textIdModel>
++      <raBoolModel id="113"/>
++      <textIdModel id="114" textId="26"><synonyms/></textIdModel>
++      <textIdModel id="118" textId="27"><synonyms/></textIdModel>
++      <textIdModel id="119" textId="28"><synonyms/></textIdModel>
++      <raBoolModel id="123"/>
++      <textIdModel id="124" textId="29"><synonyms/></textIdModel>
+     </models>
+     <events/>
+     <hmiStates>
+@@ -90,6 +100,10 @@
+         <components>
+           <checkbox action="5" id="21" model="12" text="" textModel="11"/>
+           <checkbox action="8" id="24" model="19" text="" textModel="15"/>
++          <checkbox action="112" id="115" model="113" text="" textModel="114"/>
++          <checkbox action="122" id="125" model="123" text="" textModel="124"/>
++          <button action="116" id="120" model="118" text=""/>
++          <button action="117" id="121" model="119" text=""/>
+           <button action="80" id="83" model="82" text=""/>
+           <button action="40" id="70" model="42" text=""/>
+           <button action="9" id="25" model="16" text=""/>
+--- /mnt/d/Car/nbtevo-carplay-advanced-main/build.sh	2026-11-18 05:04:52.000000000 +0100
++++ build/st1ng-rebuild/build.sh	2026-12-01 17:32:58.910720400 +0100
+@@ -52,7 +52,7 @@
+ src, dst = sys.argv[1], sys.argv[2]
+ text = open(src).read()
+ app = ET.fromstring(text[text.index('<pluginApps'):]).find('pluginApp')
+-keep_states, keep_rows = {20, 81, 93}, {8, 80}          # state 20: "CarPlay directions in HUD" (action 8), "HUD effects >" (80)
++keep_states, keep_rows = {20, 81, 93}, {8, 80, 112, 122, 116, 117}        # state 20: "CarPlay directions in HUD" (action 8), "HUD effects >" (80)
+ states = app.find('hmiStates')
+ for st in list(states):
+     if int(st.get('id')) not in keep_states:

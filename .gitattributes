@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.so binary
+*.zip binary
+*.png binary
+*.h264 binary

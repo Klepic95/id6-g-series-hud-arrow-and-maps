@@ -1,0 +1,14 @@
+# never committed: logs and files from the car (BMW software, device IDs), local build output, st1ng installer backups
+logs/
+carfiles/
+build/out/*
+!build/out/libcpmap.so
+!build/out/libmapplayer.so
+st1ng/out/
+st1ng/BACKUP/
+st1ng/build.log
+__pycache__/
+*.pyc
+.env
+st1ng/bin/
+st1ng/build-bash.sh

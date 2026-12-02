@@ -1,0 +1,107 @@
+===================================================================
+  STATUS (1 Dec 2026, evening) - read this first
+===================================================================
+  WORKS (visit 3): the CarPlay map in the HUD and the cluster centre, through our own hook (libcpmap.so
+  in Connectivity) + ryseek's player (libmapplayer.so), started automatically at boot.
+  iDrive > CarPlay Advanced Settings > 'Map in cluster instead of arrows': ticked = map, unticked = arrows.
+
+  Why the map disappeared in visit 3 (analysed from the logs):
+   1. the URL with options (...map?showETA=..&maneuverLayout=..) - the iPhone withdrew its cluster map;
+   2. switching the menu row off made /info drop the cluster display; the iPhone re-reads /info, withdrew
+      the map, and it did not come back until reconnect.
+  Fixed (not yet in the car): plain URL; /info always announces the cluster; the row only switches
+  map <-> arrows, at once; if the iPhone withdraws the map (empty suggestUI) the player is released and
+  st1ng's arrows come back; the arrows step aside only while the map is really available.
+  Tests: receiver 3/3, hook all (incl. row off), arrows map-mode 4/4, st1ng suite 18/20 = original,
+  rehearsals: update 18/18, visit-2 23/23, switch 22/22.
+
+  VISIT 5 (1 Dec 2026, night) - INSTALLED AND CONFIRMED BY THE DRIVER:
+  ZOOM: iDrive buttons 'Map zoom in' / 'Map zoom out' (CarPlay Advanced Settings), or launcher 4 -> "+" / "-".
+  One saved level (/fs/sda1/mapproject/zoom_level, steps from the app's default), changed ONLY by the buttons;
+  re-applied whenever the iPhone redraws its cluster (route start/end/cancel, app switch, reconnect, restart).
+  Without a saved level: zoom_in=2. Cluster map only (the centre screen does not zoom).
+  MAP BACK: when the iPhone withdraws its cluster UI (route end, switch to Google Maps) and no arrow shows
+  for 1.5 s (no route), the map comes back; during a route the arrows take over as before.
+  Timings that made it work: zoom_delay_ms=800, withdraw_hold_ms=1500, keyframe_ms=1000.
+  cpmap.conf must stay under 2000 bytes (the hook reads 2047; maptool refuses bigger).
+  The installed build also logs diagnostics (large frames, the iPhone's type-5 metadata) - harmless, capped.
+  TURNS: iDrive row 'Map with turns and street names' (off by default, applies at once). Ticked: the hook
+  asks the iPhone for its cluster page WITH the turn card (maps:/car/instrumentcluster) instead of the
+  map-only page - only when the iPhone itself offers that page. If the iPhone withdraws within 10 s of
+  asking, the turn page is given up for that session (map page again). Unticked = exactly as before.
+  cpmap.conf: turns_switch / turns_url (e.g. .../instructioncard = turn card only) / turns_guard_ms.
+  Tests: hook + live zoom, turns row (13 checks), menu check, update/visit-2 rehearsals, maptool 24/24.
+  NEXT CAR VISIT: launcher 4 -> 1 UPDATE, then 2 Restart. Test: map without route, with route,
+  row on/off (instant), Apple Maps <-> Google Maps (no cluster map -> arrows).
+
+===================================================================
+  CarPlay MAP in the cluster / HUD  -  our own build      (1 Dec 2026)
+===================================================================
+
+HOW IT WORKS (the chain)
+  iPhone --(CarPlay "stream 111" = the instrument-cluster map, H.264, encrypted)--> head unit
+    libcpmap.so  (our hook inside Connectivity, BMW's CarPlay process)
+       - tells the iPhone there is a 2nd display (the cluster, 800x480) and the "altScreen" feature
+       - accepts stream 111 (BMW's 2017 code would silently skip it), opens its port in BMW's firewall,
+         decrypts it with BMW's own crypto, repackages it
+    -> libmapplayer.so (ryseek's player, our build) -> the factory map window of the KOMBI -> cluster or HUD
+  Arrows <-> map: the iDrive row "Map in cluster instead of arrows" (st1ng's menu, our patch) - later.
+
+STATUS
+  0 Research + toolchain .......................... DONE
+  1 Display: player -> KOMBI map window ............ PROVEN IN THE CAR (visit 1): cluster + HUD, live switching
+                                                      HUD<->cluster, song list over the map, colours right
+  2 CarPlay side: analysis of BMW's receiver ...... DONE (from the files copied in visit 1)
+     - receiver = Apple AirPlay 280.33.8 inside libconn_carplay.so (sha256 0e12c12ee972...)
+     - it knows one screen; stream type 111 is skipped quietly (not an error)
+     - every function we need is exported and called through the PLT -> can be intercepted, no binary patching
+     - /info = AirPlayCopyServerInfo; displays from AirPlayReceiverSessionPlatformCopyProperty;
+       SETUP = AirPlayReceiverSessionSetup; firewall = BMW callbacks _handleServerOpenPort/_handleServerClosePort
+     - stream keys: AES-CTR (AirPlay_DeriveAESKeySHA512ForScreen, session+0x200) or, for pair-verified
+       (wireless) sessions, ChaCha20-Poly1305 with key PairingSessionDeriveKey("DataStream-Salt<id>",
+       "DataStream-Output-Encryption-Key") - read from BMW's own screen code
+  3 The hook + stream receiver .................... BUILT + TESTED OFFLINE
+     - tests: receiver 3/3 (AES, ChaCha incl. a tampered frame, late player); hook 33/33 against a fake BMW
+       library under AddressSanitizer (both crypto modes, firewall, commands, TEARDOWN, enable=0 = invisible)
+     - every import exists in the car's libraries (checked against the copied libc/libsocket/libscreen/libconn)
+  4 iDrive switch Arrows/Map ...................... BUILT + REHEARSED (22/22), installed after visit 2 works
+  5 Song list over the map ........................ CONFIRMED in visit 1 (factory behaviour)
+  6 Start at boot / polish ......................... boot hook built + rehearsed (21/21); player autostart later
+
+VISIT 2  (about 15 minutes; one head-unit restart)
+  Car: engine on, P, cable in, iPhone wireless CarPlay as usual, no route needed.
+  Launcher: D:\Car\4 - CarPlay Map in cluster (test).cmd
+    1 Install   - checks the car's CarPlay library is the analysed one (else stops, nothing changed);
+                  uploads; copies Connectivity (verified identical); adds ONE line to /bin/start_screen.sh
+                  after st1ng's (backed up, parse-checked, verified)
+    2 Restart   - st1ng's reboot helper; CarPlay comes back by itself after ~1-2 minutes
+    3 Check     - hook loaded? what the iPhone asked for (the hook logs /info, SETUP, commands)
+    4 Player    - starts the map player for 30 minutes. If the iPhone opens stream 111 the map appears in the
+                  cluster/HUD. Try Apple Maps: no route, then a route. Then Google Maps.
+    5 Logs      - copies everything to the laptop for me
+  Undo: 7 Uninstall + restart = the car exactly as before (boot file byte-identical, verified in rehearsal).
+  Automatic safety: if CarPlay ever fails with the hook, after 3 restarts the hook switches itself off.
+
+WHAT VISIT 2 DECIDES (honest unknowns)
+  - Whether iOS offers the cluster stream to this 2017 receiver once we announce it. The public research
+    (Audi/VW head units) says the gate is: 2 displays with different ids + "altScreen" accepted in SETUP.
+    We do exactly that, but on a BMW it has never been tried. The hook logs what the iPhone sends, so even a
+    "no" tells us what to change - most settings are in cpmap.conf (no rebuild).
+  - The exact SETUP keys this iOS version uses ("features" vs other names) - logged.
+  - The firewall callback timing - handled both ways (open at setup, or as soon as BMW's context arrives).
+  - Picture: 800x480 from the phone, shown fitted in the 620x313 cluster window (letterboxed); size tuning later.
+
+YOUR QUESTION: map without a route?
+  Yes. The cluster map from Apple Maps follows the car with no route (free drive) and shows the highlighted
+  route and the next manoeuvre when navigating. Google Maps: depends on its CarPlay version (newer versions
+  support the cluster; checked in visit 2). Our switch can do either: "map only during a route" (replaces the
+  arrows) or "map always while CarPlay is connected". The KOMBI decides cluster vs HUD (HUD navigation view on
+  = map in the HUD), exactly as with BMW navigation.
+
+FILES
+  maptool.sh               laptop tool (visit1, visit2-*, switch-*, remove)        car/   unit-side scripts + cpmap.conf
+  src/cphook/              the hook (cphook.c) + stream receiver (rx111.c)          src/aad/  ryseek's player (unchanged)
+  src/ours/, src/qnxsys/   player start-up, runtime helpers, QNX declarations      build/    build + rehearsals
+  tests/                   receiver + hook tests (fake iPhone, fake player, fake BMW library)
+  re/                      Ghidra decompile of BMW's receiver + analysis scripts   st1ng-switch/  the menu switch package
+  Licences: ryseek's player is PolyForm Noncommercial (personal use only, never sell). Our own code: personal use.
