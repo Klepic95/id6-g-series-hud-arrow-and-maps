@@ -70,7 +70,11 @@ Main keys: `zoom_in` (zoom steps without a saved level), `zoom_delay_ms`, `withd
 nothing else shows), `keyframe_ms`, `turns_url` (e.g. `maps:/car/instrumentcluster/instructioncard` = turn card only), `enable=0`
 (hook fully passive).
 
-Safety net: the hook switches itself off after 3 head-unit starts in a row without a working CarPlay connection.
+Safety net (`car/boot.sh`): a head-unit start counts as healthy when CarPlay connects through the hook or BMW's CarPlay
+program has run with it for 2 minutes (so wake-ups from unlocking and starts without the iPhone are fine). After 3 starts in
+a row that were not healthy - a real crash loop - the hook switches itself off and the car runs stock; after 20 such starts it
+tries the hook again by itself (a false alarm heals without a laptop, a real problem costs at most 3 crashed starts per try).
+`sh maptool.sh visit2-install` switches it on at once; `visit2-off` (map menu 5) switches it off for good, without retries.
 
 ## Uninstall
 
@@ -124,6 +128,7 @@ bash tests/hook/run.sh         # the hook against a fake BMW library: /info, SET
 bash build/run_mapmode_tests.sh   # arrows <-> map hand-over
 bash build/selftest_maptool.sh    # maptool install / revert / remove on a fake head unit
 bash build/selftest_install.sh    # installer helpers: first-install menu defaults, firmware check, scripts parse
+bash build/selftest_boot.sh       # the start-up safety switch: 2-minute healthy start, auto-off, retry after 20 starts
 ```
 
 `build/check_imports.sh`, `build/selftest_update.sh` and `build/selftest_visit2.sh` also need files from the car:

@@ -251,7 +251,7 @@ visit2_install() {
         say "  boot line added to $SS (line $((at + 1))); original kept in $UD/orig and logs/"
     fi
     rm -rf "$tmp"
-    r "echo 1 > $UD/enable; rm -f $UD/boot_tries $UD/enable.auto-off"
+    r "echo 1 > $UD/enable; rm -f $UD/boot_tries $UD/enable.auto-off $UD/auto_off_starts"
     say "  enabled. Takes effect at the next head-unit restart (sh maptool.sh visit2-reboot)."
 }
 visit2_uninstall() {
@@ -297,7 +297,7 @@ case "$ACTION" in
         connect; r "echo 1 > /dev/shmem/cpmap-$ACTION" && say "$ACTION requested (the map zooms within a second)" ;;
     visit2-install) visit2_install ;;
     visit2-uninstall) visit2_uninstall ;;
-    visit2-off) connect; r "rm -f $UD/enable; [ -f $UD/mapsvc.sh ] && ksh $UD/mapsvc.sh stop" | tee -a "$LOG"; say "hook off from the next restart" ;;
+    visit2-off) connect; r "rm -f $UD/enable $UD/enable.auto-off $UD/auto_off_starts; [ -f $UD/mapsvc.sh ] && ksh $UD/mapsvc.sh stop" | tee -a "$LOG"; say "hook off from the next restart" ;;
     visit2-reboot)
         connect
         rb=/var/opt/hmi/data/rw/Plugins/CarPlayMenu/libcpreboot.so
